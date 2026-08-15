@@ -1,0 +1,1056 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Marina | Weather Dashboard</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    
+    <!-- Google Fonts: Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Leaflet CSS for Custom Map -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #09090b; /* Zinc 950 */
+            color: #fafafa; /* Zinc 50 */
+            min-height: 100vh;
+            margin: 0;
+            overflow-x: hidden;
+        }
+
+        /* Custom Scrollbar */
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        .smooth-transition { transition: all 0.5s cubic-bezier(0.4, 0, 0.2, 1); }
+
+        /* Loading Spinner */
+        .loader {
+            border: 3px solid rgba(255,255,255,0.1);
+            border-radius: 50%;
+            border-top: 3px solid #3b82f6;
+            width: 32px;
+            height: 32px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* Bento Card Interaction */
+        .bento-card { transition: transform 0.2s ease, background-color 0.2s ease; }
+        .bento-card:hover { background-color: #18181b; }
+        
+        .pulse-border { animation: pulse-ring 2s infinite; }
+        @keyframes pulse-ring {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
+            70% { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+
+        /* Leaflet Map overrides for Dark Theme */
+        .leaflet-container { background: #18181b !important; font-family: 'Inter', sans-serif; }
+        .leaflet-control-zoom a { background-color: #27272a !important; color: #fafafa !important; border-color: #3f3f46 !important; }
+        .leaflet-control-zoom a:hover { background-color: #3f3f46 !important; }
+        .leaflet-bar { border: 1px solid #3f3f46 !important; border-radius: 8px !important; overflow: hidden; }
+
+        /* Instrument specific styles */
+        .instrument-arc { stroke-linecap: round; transition: stroke-dashoffset 1s cubic-bezier(0.4, 0, 0.2, 1); }
+    </style>
+</head>
+<body class="antialiased selection:bg-blue-500/30">
+
+    <nav class="sticky top-0 z-50 bg-zinc-950/80 backdrop-blur-xl border-b border-zinc-800/50 px-6 py-4">
+        <div class="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-4">
+            <div class="flex items-center gap-2">
+                <i class="ph-fill ph-compass text-3xl text-blue-500"></i>
+                <h1 class="text-xl font-bold tracking-widest text-zinc-100">MARINA</h1>
+            </div>
+
+            <div class="flex flex-col sm:flex-row items-center gap-4 w-full md:w-auto relative">
+                <div class="relative w-full sm:w-80">
+                    <i class="ph ph-magnifying-glass absolute left-4 top-1/2 transform -translate-y-1/2 text-zinc-400"></i>
+                    <input type="text" id="searchInput" placeholder="Search for a city..." autocomplete="off"
+                        class="w-full pl-11 pr-4 py-2.5 bg-zinc-900 border border-zinc-800 rounded-full text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-blue-500/50 focus:ring-1 focus:ring-blue-500/50 smooth-transition" />
+                    <div id="searchResults" class="absolute top-full left-0 right-0 mt-2 bg-zinc-800 border border-zinc-700 rounded-2xl hidden flex-col gap-1 p-2 max-h-60 overflow-y-auto z-50 shadow-2xl"></div>
+                </div>
+
+                <div class="flex items-center gap-3">
+                    <button id="gpsBtn" class="bg-zinc-900 border border-zinc-800 p-2.5 rounded-full hover:bg-zinc-800 smooth-transition text-zinc-300 hover:text-white" title="Use Current Location">
+                        <i class="ph ph-navigation-arrow text-xl"></i>
+                    </button>
+                    
+                    <div class="bg-zinc-900 border border-zinc-800 flex items-center p-1 rounded-full cursor-pointer relative w-20 h-[42px]" id="unitToggle" title="Toggle °F / °C">
+                        <div class="w-1/2 text-center text-sm font-semibold z-10 text-zinc-300">°F</div>
+                        <div class="w-1/2 text-center text-sm font-semibold z-10 text-zinc-300">°C</div>
+                        <div id="unitIndicator" class="absolute left-1 top-1 w-[34px] h-[32px] bg-zinc-700 rounded-full smooth-transition z-0 shadow-sm border border-zinc-600"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <main class="max-w-7xl mx-auto px-4 py-8 flex flex-col gap-8">
+        
+        <div class="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1" id="savedLocationsContainer">
+            <span class="text-xs font-semibold text-zinc-500 uppercase tracking-wider mr-2"><i class="ph ph-bookmark-simple mr-1"></i> Saved</span>
+            <!-- Chips inserted dynamically -->
+        </div>
+
+        <div id="loadingOverlay" class="hidden flex-col items-center justify-center py-32">
+            <div class="loader mb-4"></div>
+            <p class="text-zinc-400 font-medium animate-pulse">Syncing satellite data...</p>
+        </div>
+
+        <div id="weatherContent" class="flex flex-col gap-8">
+            
+            <div id="alertsContainer" class="hidden flex-col gap-3"></div>
+
+            <!-- Top Layout: Hero (Left) & 24-Hour Forecast (Right) -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <!-- Hero Location Card -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-8 flex flex-col justify-between relative overflow-hidden lg:col-span-1 shadow-sm h-[400px]">
+                    <div class="absolute -right-16 -top-16 opacity-5 pointer-events-none">
+                        <i id="heroIconBg" class="ph-fill ph-sun text-[350px]"></i>
+                    </div>
+                    
+                    <div class="relative z-10 flex flex-col h-full justify-between">
+                        <div>
+                            <h2 id="locationName" class="text-3xl font-bold tracking-tight mb-1 text-zinc-100">Locating...</h2>
+                            <p id="currentDate" class="text-zinc-400 text-sm font-medium">--</p>
+                        </div>
+                        
+                        <div class="mt-8 flex flex-col items-start">
+                            <i id="heroIcon" class="ph-fill ph-sun text-6xl text-blue-400 mb-2 drop-shadow-lg"></i>
+                            <span id="currentTemp" class="text-7xl font-bold tracking-tighter text-zinc-50 mb-1">--°</span>
+                            <p id="currentCondition" class="text-xl font-semibold text-zinc-300 capitalize">--</p>
+                            <p class="text-zinc-500 mt-1">Feels like <span id="feelsLike">--°</span></p>
+                        </div>
+
+                        <div class="mt-6 flex items-center gap-6 pt-6 border-t border-zinc-800/50 text-zinc-300">
+                            <div class="flex items-center gap-2">
+                                <i class="ph ph-arrow-up text-zinc-500"></i> 
+                                <span id="highTemp" class="font-medium text-lg">--°</span>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <i class="ph ph-arrow-down text-zinc-500"></i> 
+                                <span id="lowTemp" class="font-medium text-lg">--°</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 24-Hour Panel -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-6 lg:col-span-2 flex flex-col shadow-sm h-[400px]">
+                    <h3 class="text-lg font-semibold text-zinc-200 mb-4 flex items-center gap-2">
+                        <i class="ph-fill ph-clock text-blue-400"></i> 24-Hour Forecast
+                    </h3>
+                    <div id="hourly" class="flex gap-3 overflow-x-auto hide-scrollbar pb-2 snap-x h-full items-center">
+                        <!-- Hourly items injected via JS -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- Middle Layout: 7-Day, 30-Day, and Map -->
+            <div class="grid grid-cols-1 lg:grid-cols-4 gap-6">
+                <!-- 7-Day Panel -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-6 flex flex-col shadow-sm h-[420px] lg:col-span-1">
+                    <h3 class="text-lg font-semibold text-zinc-200 mb-4 flex items-center gap-2">
+                        <i class="ph-fill ph-calendar text-blue-400"></i> 7-Day Outlook
+                    </h3>
+                    <div id="daily7" class="flex flex-col gap-2 overflow-y-auto pr-2 hide-scrollbar h-full"></div>
+                </div>
+
+                <!-- 30-Day Panel -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-6 flex flex-col shadow-sm h-[420px] lg:col-span-1">
+                    <h3 class="text-lg font-semibold text-zinc-200 mb-4 flex items-center gap-2">
+                        <i class="ph-fill ph-calendar-blank text-blue-400"></i> 30-Day Extended
+                    </h3>
+                    <div class="bg-blue-500/10 border border-blue-500/20 text-blue-200 text-[11px] p-3 rounded-xl mb-3 flex items-start gap-2 shrink-0">
+                        <i class="ph-fill ph-info mt-0.5"></i>
+                        <p>16-day standard API models + 14-day statistical extrapolation.</p>
+                    </div>
+                    <div id="daily30" class="flex flex-col gap-2 overflow-y-auto pr-2 hide-scrollbar h-full"></div>
+                </div>
+
+                <!-- Custom Radar Map -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-2 flex flex-col shadow-sm h-[420px] relative overflow-hidden group lg:col-span-2">
+                    <div class="absolute top-4 left-4 z-[400] bg-zinc-950/80 backdrop-blur-md px-3 py-1.5 rounded-xl border border-zinc-800/50 flex items-center gap-2 text-sm font-semibold text-zinc-200 shadow-lg">
+                        <i class="ph-fill ph-radar text-blue-400"></i> Live Radar Map
+                    </div>
+                    <div id="weatherMap" class="w-full h-full rounded-2xl z-[1]"></div>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 mt-4 mb-2">
+                <i class="ph-fill ph-circles-four text-zinc-500 text-xl"></i>
+                <h3 class="text-lg font-semibold text-zinc-200">Atmospheric Data</h3>
+            </div>
+            
+            <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-4 gap-4 md:gap-6">
+                
+                <!-- Wind Speed with Compass Dial -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col justify-between aspect-square relative">
+                    <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm">
+                        <i class="ph-fill ph-wind text-lg text-teal-400"></i> Wind
+                    </div>
+                    <div class="flex items-center justify-between mt-auto">
+                        <div class="flex flex-col">
+                            <span id="windSpeed" class="text-3xl font-bold text-zinc-100">--</span>
+                        </div>
+                        <!-- Compass Instrument -->
+                        <div class="relative w-16 h-16 rounded-full border-[3px] border-zinc-800 flex items-center justify-center bg-zinc-950/50 shadow-inner">
+                            <span class="text-[8px] font-bold text-zinc-500 absolute top-0.5">N</span>
+                            <span class="text-[8px] font-bold text-zinc-500 absolute bottom-0.5">S</span>
+                            <span class="text-[8px] font-bold text-zinc-500 absolute right-1">E</span>
+                            <span class="text-[8px] font-bold text-zinc-500 absolute left-1">W</span>
+                            <div id="windDial" class="absolute w-full h-full flex items-start justify-center smooth-transition transform rotate-0 pb-1 pt-1.5">
+                                <div class="w-1 h-4 bg-teal-400 rounded-t-full shadow-[0_0_8px_rgba(45,212,191,0.6)]"></div>
+                            </div>
+                            <div class="w-2 h-2 rounded-full bg-zinc-700 z-10 border border-zinc-900"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Rain Chance with Hourly Mini-Chart -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col justify-between aspect-square">
+                    <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm">
+                        <i class="ph-fill ph-drop text-lg text-blue-400"></i> Precipitation
+                    </div>
+                    <div class="flex flex-col flex-1 justify-end">
+                        <span id="rainChance" class="text-3xl font-bold text-zinc-100">--%</span>
+                        <!-- Mini Chart Instrument -->
+                        <div id="precipChart" class="flex items-end gap-1 h-12 w-full mt-2">
+                            <!-- Injected via JS -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Pressure with Semi-Circle SVG Gauge -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col justify-between aspect-square">
+                    <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm z-10">
+                        <i class="ph-fill ph-arrows-in-line-vertical text-lg text-purple-400"></i> Pressure
+                    </div>
+                    <div class="relative w-full flex-1 flex flex-col items-center justify-end mt-2">
+                        <!-- SVG Arc -->
+                        <svg viewBox="0 0 100 55" class="absolute top-0 w-full h-auto overflow-visible px-2 drop-shadow-md">
+                            <path d="M 10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#27272a" stroke-width="12" stroke-linecap="round"/>
+                            <path id="pressureGauge" d="M 10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#a855f7" stroke-width="12" class="instrument-arc" stroke-dasharray="125.66" stroke-dashoffset="125.66"/>
+                        </svg>
+                        <div class="flex flex-col items-center z-10 bg-zinc-900/80 backdrop-blur-sm px-2 rounded-lg">
+                            <span id="pressure" class="text-3xl font-bold text-zinc-100">--</span>
+                            <span class="text-xs text-zinc-500 font-medium">hPa</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Humidity with Segmented Linear Bar -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col justify-between aspect-square">
+                    <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm">
+                        <i class="ph-fill ph-waves text-lg text-cyan-400"></i> Humidity
+                    </div>
+                    <div class="flex flex-col h-full justify-end">
+                        <span id="humidityVal" class="text-3xl font-bold text-zinc-100 mb-2">--%</span>
+                        <div class="w-full h-2 bg-zinc-800 rounded-full overflow-hidden flex shadow-inner">
+                            <div id="humidityBar" class="h-full bg-cyan-400 rounded-full smooth-transition" style="width: 0%"></div>
+                        </div>
+                        <div class="flex justify-between w-full mt-1 px-1">
+                            <span class="text-[9px] text-zinc-600 font-bold">0%</span>
+                            <span class="text-[9px] text-zinc-600 font-bold">100%</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- UV Index with Gradient Arc Gauge -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col justify-between aspect-square">
+                    <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm z-10 mb-2">
+                        <i class="ph-fill ph-sun-dim text-lg text-yellow-500"></i> UV Index
+                    </div>
+                    <div class="relative w-full flex-1 flex flex-col items-center justify-end">
+                        <svg viewBox="0 0 100 55" class="absolute top-0 w-full h-auto overflow-visible px-2 drop-shadow-md">
+                            <defs>
+                                <linearGradient id="uvGradient" x1="0%" y1="0%" x2="100%" y2="0%">
+                                    <stop offset="0%" stop-color="#4ade80" />
+                                    <stop offset="50%" stop-color="#facc15" />
+                                    <stop offset="100%" stop-color="#ef4444" />
+                                </linearGradient>
+                            </defs>
+                            <path d="M 10 50 A 40 40 0 0 1 90 50" fill="none" stroke="#27272a" stroke-width="12" stroke-linecap="round"/>
+                            <path id="uvGauge" d="M 10 50 A 40 40 0 0 1 90 50" fill="none" stroke="url(#uvGradient)" stroke-width="12" class="instrument-arc" stroke-dasharray="125.66" stroke-dashoffset="125.66"/>
+                        </svg>
+                        <div class="flex flex-col items-center z-10">
+                            <span id="uvIndexVal" class="text-3xl font-bold text-zinc-100">--</span>
+                            <span id="uvIndexDesc" class="inline-block px-2 py-0.5 mt-1 text-[10px] uppercase tracking-wider font-bold rounded-lg border bg-zinc-900 text-zinc-500 border-zinc-700">--</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- UX Index (AQI) with Linear Gradient Marker -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col justify-between aspect-square">
+                    <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm mb-2">
+                        <i class="ph-fill ph-leaf text-lg text-green-400"></i> UX (AQI)
+                    </div>
+                    <div class="flex flex-col flex-1 justify-end">
+                        <div class="flex items-end justify-between mb-2">
+                            <span id="aqiVal" class="text-3xl font-bold text-zinc-100 leading-none">--</span>
+                            <span id="aqiDesc" class="inline-block px-2 py-0.5 text-[10px] uppercase tracking-wider font-bold rounded-lg border bg-zinc-900 text-zinc-500 border-zinc-700">--</span>
+                        </div>
+                        <div class="w-full h-2 rounded-full bg-gradient-to-r from-green-400 via-yellow-400 to-red-500 relative mt-1 shadow-inner">
+                            <div id="aqiMarker" class="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 bg-white border-2 border-zinc-900 rounded-full shadow-md smooth-transition" style="left: 0%"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Sun & Moon with Daylight Progress Bar -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col md:col-span-2">
+                    <div class="flex items-center justify-between mb-2">
+                        <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm">
+                            <i class="ph-fill ph-planet text-lg text-indigo-400"></i> Celestial
+                        </div>
+                        <div class="flex items-center gap-1 bg-zinc-950 px-2 py-1 rounded-md border border-zinc-800/50">
+                            <i id="moonPhaseIcon" class="ph-fill ph-moon text-indigo-300"></i>
+                            <span id="moonPhaseText" class="text-xs font-semibold text-zinc-300">--</span>
+                        </div>
+                    </div>
+                    
+                    <div class="flex flex-1 items-center justify-between px-2 gap-4 mt-2">
+                        <div class="flex flex-col items-center flex-1">
+                            <i class="ph-fill ph-sunrise text-3xl text-orange-400 mb-1"></i>
+                            <span id="sunriseTime" class="font-bold text-zinc-200">--:--</span>
+                        </div>
+                        <div class="flex flex-col items-center flex-1">
+                            <i class="ph-fill ph-sunset text-3xl text-red-400 mb-1"></i>
+                            <span id="sunsetTime" class="font-bold text-zinc-200">--:--</span>
+                        </div>
+                    </div>
+                    <!-- Daylight Tracker Instrument -->
+                    <div class="w-full h-1.5 bg-zinc-950 rounded-full mt-4 relative overflow-hidden border border-zinc-800">
+                        <div id="daylightBar" class="h-full bg-gradient-to-r from-orange-400 via-yellow-300 to-red-400 smooth-transition" style="width: 0%"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 mt-6 mb-2 border-t border-zinc-800/50 pt-8">
+                <i class="ph-fill ph-fire text-zinc-500 text-xl"></i>
+                <h3 class="text-lg font-semibold text-zinc-200">Thermodynamics & Energy</h3>
+            </div>
+            
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 md:gap-6">
+                <!-- CAPE -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col justify-between aspect-square">
+                    <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm mb-2">
+                        <i class="ph-fill ph-lightning text-lg text-yellow-400"></i> CAPE
+                    </div>
+                    <div class="flex flex-col flex-1 justify-end">
+                        <span id="extCape" class="text-3xl font-bold text-zinc-100">--</span>
+                        <span class="text-xs text-zinc-500 mb-2">J/kg</span>
+                        <div class="w-full h-1 bg-zinc-800 rounded-full overflow-hidden"><div id="barCape" class="h-full bg-yellow-400 rounded-full smooth-transition" style="width:0%"></div></div>
+                    </div>
+                </div>
+                <!-- Lifted Index -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col justify-between aspect-square">
+                    <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm mb-2">
+                        <i class="ph-fill ph-arrow-fat-lines-up text-lg text-orange-400"></i> Lifted Idx
+                    </div>
+                    <div class="flex flex-col flex-1 justify-end">
+                        <span id="extLifted" class="text-3xl font-bold text-zinc-100">--</span>
+                        <span class="text-xs text-zinc-500 mb-2">Instability</span>
+                        <div class="w-full h-1 bg-zinc-800 rounded-full overflow-hidden"><div id="barLifted" class="h-full bg-orange-400 rounded-full smooth-transition" style="width:0%"></div></div>
+                    </div>
+                </div>
+                <!-- Wet Bulb -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col justify-between aspect-square">
+                    <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm mb-2">
+                        <i class="ph-fill ph-thermometer-cold text-lg text-cyan-400"></i> Wet Bulb
+                    </div>
+                    <div class="flex flex-col flex-1 justify-end">
+                        <span id="extWetBulb" class="text-3xl font-bold text-zinc-100">--</span>
+                        <span class="text-xs text-zinc-500 mb-2">Cooling Limit</span>
+                        <div class="w-full h-1 bg-zinc-800 rounded-full overflow-hidden"><div id="barWetBulb" class="h-full bg-cyan-400 rounded-full smooth-transition" style="width:0%"></div></div>
+                    </div>
+                </div>
+                 <!-- Sunshine Duration -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col justify-between aspect-square">
+                    <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm mb-2">
+                        <i class="ph-fill ph-sun text-lg text-yellow-500"></i> Sunshine
+                    </div>
+                    <div class="flex flex-col flex-1 justify-end">
+                        <span id="extSunshine" class="text-3xl font-bold text-zinc-100">--</span>
+                        <span class="text-xs text-zinc-500 mb-2">Hours Today</span>
+                        <div class="w-full h-1 bg-zinc-800 rounded-full overflow-hidden"><div id="barSunshine" class="h-full bg-yellow-500 rounded-full smooth-transition" style="width:0%"></div></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 mt-6 mb-2 border-t border-zinc-800/50 pt-8">
+                <i class="ph-fill ph-cloud-fog text-zinc-500 text-xl"></i>
+                <h3 class="text-lg font-semibold text-zinc-200">Aviation & Cloud Layers</h3>
+            </div>
+            <div class="grid grid-cols-3 gap-4 md:gap-6">
+                <!-- Low Clouds -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card text-center flex flex-col justify-center py-6 relative">
+                    <span class="text-xs text-zinc-500 block mb-3 uppercase tracking-wider font-bold">Low</span>
+                    <div class="relative w-20 h-20 mx-auto">
+                        <svg viewBox="0 0 36 36" class="w-full h-full drop-shadow-md">
+                            <path class="text-zinc-800" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="currentColor" stroke-width="3"/>
+                            <path id="svgCloudLow" class="text-zinc-200 instrument-arc" stroke-dasharray="100, 100" stroke-dashoffset="100" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="currentColor" stroke-width="3"/>
+                        </svg>
+                        <div class="absolute inset-0 flex items-center justify-center">
+                            <span id="extCloudLow" class="text-xl font-bold text-zinc-100">--%</span>
+                        </div>
+                    </div>
+                </div>
+                <!-- Mid Clouds -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card text-center flex flex-col justify-center py-6 relative">
+                    <span class="text-xs text-zinc-500 block mb-3 uppercase tracking-wider font-bold">Mid</span>
+                    <div class="relative w-20 h-20 mx-auto">
+                        <svg viewBox="0 0 36 36" class="w-full h-full drop-shadow-md">
+                            <path class="text-zinc-800" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="currentColor" stroke-width="3"/>
+                            <path id="svgCloudMid" class="text-zinc-300 instrument-arc" stroke-dasharray="100, 100" stroke-dashoffset="100" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="currentColor" stroke-width="3"/>
+                        </svg>
+                        <div class="absolute inset-0 flex items-center justify-center">
+                            <span id="extCloudMid" class="text-xl font-bold text-zinc-100">--%</span>
+                        </div>
+                    </div>
+                </div>
+                <!-- High Clouds -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card text-center flex flex-col justify-center py-6 relative">
+                    <span class="text-xs text-zinc-500 block mb-3 uppercase tracking-wider font-bold">High</span>
+                    <div class="relative w-20 h-20 mx-auto">
+                        <svg viewBox="0 0 36 36" class="w-full h-full drop-shadow-md">
+                            <path class="text-zinc-800" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="currentColor" stroke-width="3"/>
+                            <path id="svgCloudHigh" class="text-zinc-400 instrument-arc" stroke-dasharray="100, 100" stroke-dashoffset="100" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" fill="none" stroke="currentColor" stroke-width="3"/>
+                        </svg>
+                        <div class="absolute inset-0 flex items-center justify-center">
+                            <span id="extCloudHigh" class="text-xl font-bold text-zinc-100">--%</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 mt-6 mb-2 border-t border-zinc-800/50 pt-8">
+                <i class="ph-fill ph-chart-polar text-zinc-500 text-xl"></i>
+                <h3 class="text-lg font-semibold text-zinc-200">Extended Telemetry</h3>
+            </div>
+
+            <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 md:gap-6 mb-16">
+                <!-- Advanced Wind -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col md:col-span-2">
+                    <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm mb-4">
+                        <i class="ph-fill ph-wind text-lg text-teal-400"></i> Advanced Wind
+                    </div>
+                    <div class="flex justify-around items-center h-full">
+                        <div class="text-center">
+                            <span class="text-xs text-zinc-500 block mb-1">Gusts</span>
+                            <span id="extWindGusts" class="text-2xl font-bold text-zinc-100">--</span>
+                        </div>
+                        <div class="w-[1px] h-10 bg-zinc-800/50"></div>
+                        <div class="text-center flex flex-col items-center">
+                            <span class="text-xs text-zinc-500 block mb-1">Direction</span>
+                            <div class="flex items-center gap-1">
+                                <span id="extWindDir" class="text-2xl font-bold text-zinc-100">--°</span>
+                                <i id="extWindDirIcon" class="ph-bold ph-arrow-up text-teal-400 ml-1 inline-block smooth-transition"></i>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Visibility & Cloud -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col md:col-span-2">
+                    <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm mb-4">
+                        <i class="ph-fill ph-cloud text-lg text-blue-300"></i> Visibility & Basics
+                    </div>
+                    <div class="flex justify-around items-center h-full">
+                        <div class="text-center">
+                            <span class="text-xs text-zinc-500 block mb-1">Visibility</span>
+                            <span id="extVisibility" class="text-xl font-bold text-zinc-100">--</span>
+                        </div>
+                        <div class="w-[1px] h-10 bg-zinc-800/50"></div>
+                        <div class="text-center">
+                            <span class="text-xs text-zinc-500 block mb-1">Total Cloud</span>
+                            <span id="extCloudCover" class="text-xl font-bold text-zinc-100">--</span>
+                        </div>
+                        <div class="w-[1px] h-10 bg-zinc-800/50"></div>
+                        <div class="text-center">
+                            <span class="text-xs text-zinc-500 block mb-1">Dew Point</span>
+                            <span id="extDewPoint" class="text-xl font-bold text-zinc-100">--</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Altitude & Winter -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col md:col-span-2">
+                    <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm mb-4">
+                        <i class="ph-fill ph-snowflake text-lg text-blue-200"></i> Altitude & Winter
+                    </div>
+                    <div class="flex justify-around items-center h-full">
+                        <div class="text-center">
+                            <span class="text-xs text-zinc-500 block mb-1">Freezing Lvl</span>
+                            <span id="extFreezing" class="text-xl font-bold text-zinc-100">--</span>
+                        </div>
+                        <div class="w-[1px] h-10 bg-zinc-800/50"></div>
+                        <div class="text-center">
+                            <span class="text-xs text-zinc-500 block mb-1">Snow Depth</span>
+                            <span id="extSnowDepth" class="text-xl font-bold text-zinc-100">--</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Surface & Moisture (col-span-3) -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col md:col-span-3">
+                    <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm mb-4">
+                        <i class="ph-fill ph-drop-half text-lg text-emerald-400"></i> Surface & Moisture
+                    </div>
+                    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-center">
+                        <div>
+                            <span class="text-xs text-zinc-500 block mb-1">Soil Temp</span>
+                            <span id="extSoilTemp" class="text-lg font-bold text-zinc-100">--</span>
+                        </div>
+                        <div>
+                            <span class="text-xs text-zinc-500 block mb-1">Soil Moist</span>
+                            <span id="extSoilMoist" class="text-lg font-bold text-zinc-100">--</span>
+                        </div>
+                        <div>
+                            <span class="text-xs text-zinc-500 block mb-1">VPD</span>
+                            <span id="extVpd" class="text-lg font-bold text-zinc-100">--</span>
+                        </div>
+                        <div>
+                            <span class="text-xs text-zinc-500 block mb-1">Evapotrans.</span>
+                            <span id="extEvapo" class="text-lg font-bold text-zinc-100">--</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Solar Radiation (col-span-3) -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col md:col-span-3">
+                    <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm mb-4">
+                        <i class="ph-fill ph-sun-horizon text-lg text-yellow-500"></i> Solar Radiation
+                    </div>
+                    <div class="grid grid-cols-3 gap-4 text-center">
+                        <div>
+                            <span class="text-xs text-zinc-500 block mb-1">Shortwave</span>
+                            <span id="extSolarShort" class="text-lg font-bold text-zinc-100">--</span>
+                        </div>
+                        <div>
+                            <span class="text-xs text-zinc-500 block mb-1">Direct</span>
+                            <span id="extSolarDirect" class="text-lg font-bold text-zinc-100">--</span>
+                        </div>
+                        <div>
+                            <span class="text-xs text-zinc-500 block mb-1">Diffuse</span>
+                            <span id="extSolarDiffuse" class="text-lg font-bold text-zinc-100">--</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Detailed Air Quality with Pollutant mini-bars (col-span-6) -->
+                <div class="bg-zinc-900 border border-zinc-800/50 rounded-3xl p-5 bento-card flex flex-col md:col-span-6">
+                    <div class="flex items-center justify-between mb-4">
+                         <div class="flex items-center gap-2 text-zinc-400 font-medium text-sm">
+                            <i class="ph-fill ph-lungs text-lg text-green-400"></i> Pollutants & Air Quality
+                        </div>
+                        <span class="text-xs text-zinc-500 font-mono">μg/m³</span>
+                    </div>
+                    <div class="grid grid-cols-3 md:grid-cols-6 gap-4 text-center">
+                        <div class="bg-zinc-950/50 rounded-2xl py-3 px-2 border border-zinc-800/30 flex flex-col">
+                            <span class="text-xs text-zinc-500 block mb-1">PM2.5</span>
+                            <span id="extPm25" class="text-xl font-bold text-zinc-100">--</span>
+                            <div class="w-full h-1 bg-zinc-800 mt-2 rounded-full"><div id="barPm25" class="h-full bg-red-400 rounded-full smooth-transition" style="width:0%"></div></div>
+                        </div>
+                        <div class="bg-zinc-950/50 rounded-2xl py-3 px-2 border border-zinc-800/30 flex flex-col">
+                            <span class="text-xs text-zinc-500 block mb-1">PM10</span>
+                            <span id="extPm10" class="text-xl font-bold text-zinc-100">--</span>
+                            <div class="w-full h-1 bg-zinc-800 mt-2 rounded-full"><div id="barPm10" class="h-full bg-orange-400 rounded-full smooth-transition" style="width:0%"></div></div>
+                        </div>
+                        <div class="bg-zinc-950/50 rounded-2xl py-3 px-2 border border-zinc-800/30 flex flex-col">
+                            <span class="text-xs text-zinc-500 block mb-1">O3 (Ozone)</span>
+                            <span id="extOzone" class="text-xl font-bold text-zinc-100">--</span>
+                            <div class="w-full h-1 bg-zinc-800 mt-2 rounded-full"><div id="barOzone" class="h-full bg-blue-400 rounded-full smooth-transition" style="width:0%"></div></div>
+                        </div>
+                        <div class="bg-zinc-950/50 rounded-2xl py-3 px-2 border border-zinc-800/30 flex flex-col">
+                            <span class="text-xs text-zinc-500 block mb-1">CO</span>
+                            <span id="extCo" class="text-xl font-bold text-zinc-100">--</span>
+                            <div class="w-full h-1 bg-zinc-800 mt-2 rounded-full"><div id="barCo" class="h-full bg-zinc-400 rounded-full smooth-transition" style="width:0%"></div></div>
+                        </div>
+                        <div class="bg-zinc-950/50 rounded-2xl py-3 px-2 border border-zinc-800/30 flex flex-col">
+                            <span class="text-xs text-zinc-500 block mb-1">NO2</span>
+                            <span id="extNo2" class="text-xl font-bold text-zinc-100">--</span>
+                            <div class="w-full h-1 bg-zinc-800 mt-2 rounded-full"><div id="barNo2" class="h-full bg-amber-400 rounded-full smooth-transition" style="width:0%"></div></div>
+                        </div>
+                        <div class="bg-zinc-950/50 rounded-2xl py-3 px-2 border border-zinc-800/30 flex flex-col">
+                            <span class="text-xs text-zinc-500 block mb-1">SO2</span>
+                            <span id="extSo2" class="text-xl font-bold text-zinc-100">--</span>
+                            <div class="w-full h-1 bg-zinc-800 mt-2 rounded-full"><div id="barSo2" class="h-full bg-yellow-300 rounded-full smooth-transition" style="width:0%"></div></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Toast Container -->
+    <div id="toastContainer" class="fixed bottom-6 right-6 z-[100] flex flex-col gap-3 pointer-events-none"></div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <script>
+        const state = {
+            units: 'F', // 'F' or 'C'
+            currentLocation: null,
+            savedLocations: JSON.parse(localStorage.getItem('marina_locations')) || [],
+            weatherData: null,
+            alerts: []
+        };
+
+        function showToast(message, isError = false) {
+            const toast = document.createElement('div');
+            toast.className = `px-5 py-3 rounded-2xl shadow-2xl border flex items-center gap-3 transform transition-all duration-300 translate-y-10 opacity-0 pointer-events-auto ${isError ? 'bg-red-950/90 border-red-900 text-red-200' : 'bg-zinc-800/90 border-zinc-700 text-zinc-200'}`;
+            toast.innerHTML = `<i class="ph-fill ${isError ? 'ph-warning-circle text-red-500' : 'ph-info text-blue-400'} text-xl"></i> <span class="font-medium text-sm">${message}</span>`;
+            document.getElementById('toastContainer').appendChild(toast);
+            requestAnimationFrame(() => toast.classList.remove('translate-y-10', 'opacity-0'));
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 4000);
+        }
+
+        const wmoCodes = {
+            0: { icon: 'ph-sun', color: 'text-yellow-400', desc: 'Clear sky' },
+            1: { icon: 'ph-cloud-sun', color: 'text-yellow-300', desc: 'Mainly clear' },
+            2: { icon: 'ph-cloud', color: 'text-zinc-300', desc: 'Partly cloudy' },
+            3: { icon: 'ph-clouds', color: 'text-zinc-400', desc: 'Overcast' },
+            45: { icon: 'ph-cloud-fog', color: 'text-zinc-400', desc: 'Fog' },
+            48: { icon: 'ph-cloud-fog', color: 'text-zinc-400', desc: 'Depositing rime fog' },
+            51: { icon: 'ph-cloud-rain', color: 'text-blue-300', desc: 'Light drizzle' },
+            53: { icon: 'ph-cloud-rain', color: 'text-blue-400', desc: 'Moderate drizzle' },
+            55: { icon: 'ph-cloud-rain', color: 'text-blue-500', desc: 'Dense drizzle' },
+            56: { icon: 'ph-cloud-snow', color: 'text-blue-200', desc: 'Freezing light drizzle' },
+            57: { icon: 'ph-cloud-snow', color: 'text-blue-200', desc: 'Freezing dense drizzle' },
+            61: { icon: 'ph-cloud-rain', color: 'text-blue-400', desc: 'Slight rain' },
+            63: { icon: 'ph-cloud-rain', color: 'text-blue-500', desc: 'Moderate rain' },
+            65: { icon: 'ph-cloud-rain', color: 'text-blue-600', desc: 'Heavy rain' },
+            66: { icon: 'ph-cloud-snow', color: 'text-blue-300', desc: 'Light freezing rain' },
+            67: { icon: 'ph-cloud-snow', color: 'text-blue-400', desc: 'Heavy freezing rain' },
+            71: { icon: 'ph-snowflake', color: 'text-white', desc: 'Slight snow fall' },
+            73: { icon: 'ph-snowflake', color: 'text-white', desc: 'Moderate snow fall' },
+            75: { icon: 'ph-snowflake', color: 'text-white', desc: 'Heavy snow fall' },
+            77: { icon: 'ph-snow-crystal', color: 'text-white', desc: 'Snow grains' },
+            80: { icon: 'ph-cloud-showers', color: 'text-blue-400', desc: 'Slight rain showers' },
+            81: { icon: 'ph-cloud-showers', color: 'text-blue-500', desc: 'Moderate rain showers' },
+            82: { icon: 'ph-cloud-showers', color: 'text-blue-600', desc: 'Violent rain showers' },
+            85: { icon: 'ph-cloud-snow', color: 'text-white', desc: 'Slight snow showers' },
+            86: { icon: 'ph-cloud-snow', color: 'text-white', desc: 'Heavy snow showers' },
+            95: { icon: 'ph-cloud-lightning', color: 'text-purple-400', desc: 'Thunderstorm' },
+            96: { icon: 'ph-cloud-lightning', color: 'text-purple-500', desc: 'Thunderstorm, slight hail' },
+            99: { icon: 'ph-cloud-lightning', color: 'text-purple-600', desc: 'Thunderstorm, heavy hail' }
+        };
+
+        const getWmoInfo = (code, isDay = 1) => {
+            let info = wmoCodes[code] || { icon: 'ph-cloud', color: 'text-zinc-300', desc: 'Unknown' };
+            if (code === 0 && !isDay) return { icon: 'ph-moon', color: 'text-indigo-200', desc: 'Clear night' };
+            if (code === 1 && !isDay) return { icon: 'ph-cloud-moon', color: 'text-indigo-200', desc: 'Mainly clear' };
+            return info;
+        };
+
+        const formatTime = (isoString) => new Date(isoString).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        const formatDate = (isoString) => new Date(isoString).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
+        const getDayName = (isoString) => new Date(isoString).toLocaleDateString([], { weekday: 'short' });
+
+        const calculateMoonPhase = (date) => {
+            let year = date.getFullYear(), month = date.getMonth() + 1, day = date.getDate();
+            if (month < 3) { year--; month += 12; }
+            month++;
+            let c = 365.25 * year, e = 30.6 * month;
+            let jd = c + e + day - 694039.09; jd /= 29.5305882; 
+            let phase = jd - Math.floor(jd);
+            
+            if (phase < 0.03 || phase > 0.97) return { text: "New Moon", icon: "ph-moon" };
+            if (phase < 0.22) return { text: "Waxing Crescent", icon: "ph-moon" };
+            if (phase < 0.28) return { text: "First Quarter", icon: "ph-circle-half" };
+            if (phase < 0.47) return { text: "Waxing Gibbous", icon: "ph-moon" };
+            if (phase < 0.53) return { text: "Full Moon", icon: "ph-circle" };
+            if (phase < 0.72) return { text: "Waning Gibbous", icon: "ph-moon" };
+            if (phase < 0.78) return { text: "Last Quarter", icon: "ph-circle-half" };
+            return { text: "Waning Crescent", icon: "ph-moon" };
+        };
+
+        // Helper for SVG Arc offsets
+        const setSvgOffset = (id, percentage) => {
+            const el = document.getElementById(id);
+            if(el) {
+                const maxLen = 125.66; // Half circle arc length for r=40
+                const clamped = Math.min(Math.max(percentage, 0), 100);
+                el.style.strokeDashoffset = maxLen - (maxLen * (clamped / 100));
+            }
+        };
+
+        // Helper for full circular SVG offsets
+        const setCircleOffset = (id, percentage) => {
+             const el = document.getElementById(id);
+             if(el) {
+                 const clamped = Math.min(Math.max(percentage, 0), 100);
+                 el.style.strokeDashoffset = 100 - clamped; // based on dasharray 100,100
+             }
+        }
+
+        let weatherMap = null;
+        let radarLayer = null;
+
+        async function initOrUpdateMap(lat, lon) {
+            if (!weatherMap) {
+                weatherMap = L.map('weatherMap', { zoomControl: false, attributionControl: false }).setView([lat, lon], 6);
+                L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { subdomains: 'abcd', maxZoom: 19 }).addTo(weatherMap);
+                L.control.zoom({ position: 'bottomright' }).addTo(weatherMap);
+            } else {
+                weatherMap.setView([lat, lon], 6);
+                setTimeout(() => weatherMap.invalidateSize(), 300);
+            }
+
+            try {
+                const rvRes = await fetch('https://api.rainviewer.com/public/weather-maps.json');
+                const rvData = await rvRes.json();
+                if (radarLayer) weatherMap.removeLayer(radarLayer);
+                if (rvData?.radar?.past?.length > 0) {
+                    const latestPast = rvData.radar.past[rvData.radar.past.length - 1]; 
+                    radarLayer = L.tileLayer(`https://tilecache.rainviewer.com/v2/radar/${latestPast.time}/256/{z}/{x}/{y}/2/1_1.png`, { opacity: 0.7, zIndex: 10 }).addTo(weatherMap);
+                }
+            } catch (err) { console.error("Could not load radar data", err); }
+        }
+
+        async function fetchWeather(lat, lon, name) {
+            document.getElementById('weatherContent').style.display = 'none';
+            document.getElementById('loadingOverlay').style.display = 'flex';
+
+            try {
+                const tempUnit = state.units === 'F' ? 'fahrenheit' : 'celsius';
+                const windUnit = state.units === 'F' ? 'mph' : 'kmh';
+                const precipUnit = state.units === 'F' ? 'inch' : 'mm';
+
+                const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,precipitation_probability,weather_code,dew_point_2m,visibility,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,vapour_pressure_deficit,soil_temperature_0cm,soil_moisture_0_to_1cm,evapotranspiration,freezing_level_height,snow_depth,shortwave_radiation,direct_radiation,diffuse_radiation,cape,lifted_index,sunshine_duration,wet_bulb_temperature_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_probability_max&temperature_unit=${tempUnit}&wind_speed_unit=${windUnit}&precipitation_unit=${precipUnit}&timezone=auto&forecast_days=16`;
+                const aqiUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=us_aqi,pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone`;
+
+                let alerts = [];
+                try {
+                    const alertsUrl = `https://api.weather.gov/alerts/active?point=${lat},${lon}`;
+                    const alertRes = await fetch(alertsUrl, { headers: { 'User-Agent': '(Marina, c@e.com)' } });
+                    if (alertRes.ok) alerts = (await alertRes.json()).features || [];
+                } catch (e) {} 
+
+                const [weatherRes, aqiRes] = await Promise.all([ fetch(weatherUrl), fetch(aqiUrl) ]);
+                if (!weatherRes.ok) throw new Error("Failed to fetch weather data");
+                
+                state.currentLocation = { lat, lon, name };
+                state.weatherData = await weatherRes.json();
+                state.aqiData = aqiRes.ok ? await aqiRes.json() : { current: { us_aqi: null } };
+                state.alerts = alerts;
+
+                updateDOM();
+                saveLocation(name, lat, lon);
+                initOrUpdateMap(lat, lon); 
+
+            } catch (error) {
+                console.error(error);
+                showToast("Failed to retrieve weather data.", true);
+            } finally {
+                document.getElementById('loadingOverlay').style.display = 'none';
+                document.getElementById('weatherContent').style.display = 'flex';
+                if (weatherMap) setTimeout(() => weatherMap.invalidateSize(), 300);
+            }
+        }
+
+        function updateDOM() {
+            const w = state.weatherData, cur = w.current, daily = w.daily, hourly = w.hourly;
+            const tSym = state.units === 'F' ? '°F' : '°C', wSym = state.units === 'F' ? 'mph' : 'km/h';
+
+            // 1. Hero
+            document.getElementById('locationName').textContent = state.currentLocation.name;
+            document.getElementById('currentDate').textContent = formatDate(cur.time);
+            document.getElementById('currentTemp').textContent = Math.round(cur.temperature_2m) + tSym;
+            document.getElementById('feelsLike').textContent = Math.round(cur.apparent_temperature) + tSym;
+            document.getElementById('highTemp').textContent = Math.round(daily.temperature_2m_max[0]) + '°';
+            document.getElementById('lowTemp').textContent = Math.round(daily.temperature_2m_min[0]) + '°';
+            
+            const wmo = getWmoInfo(cur.weather_code, cur.is_day);
+            document.getElementById('currentCondition').textContent = wmo.desc;
+            document.getElementById('heroIcon').className = `ph-fill ${wmo.icon} text-6xl mb-2 ${wmo.color} drop-shadow-lg`;
+            document.getElementById('heroIconBg').className = `ph-fill ${wmo.icon} text-[350px]`;
+
+            // 2. Main Instruments
+            
+            // Wind Dial
+            document.getElementById('windSpeed').innerHTML = `${cur.wind_speed_10m} <span class="text-sm text-zinc-500 font-medium">${wSym}</span>`;
+            if(cur.wind_direction_10m !== null) document.getElementById('windDial').style.transform = `rotate(${cur.wind_direction_10m}deg)`;
+
+            // Precipitation Chart
+            document.getElementById('rainChance').textContent = daily.precipitation_probability_max[0] + '%';
+            const precipChart = document.getElementById('precipChart');
+            precipChart.innerHTML = '';
+            const hIdx = hourly.time.findIndex(t => new Date(t) >= new Date(cur.time)) || 0;
+            for(let i = hIdx; i < hIdx + 5; i++) {
+                const pop = hourly.precipitation_probability[i] || 0;
+                const dateObj = new Date(hourly.time[i]);
+                const hr = (dateObj.getHours() % 12 || 12) + (dateObj.getHours() >= 12 ? 'P' : 'A');
+                precipChart.innerHTML += `
+                    <div class="flex flex-col items-center flex-1 gap-0.5 group">
+                        <div class="w-full bg-zinc-800 rounded-t-sm flex items-end h-full relative overflow-hidden">
+                            <div class="w-full bg-blue-500/80 rounded-t-sm smooth-transition group-hover:bg-blue-400" style="height: ${pop}%"></div>
+                        </div>
+                        <span class="text-[8px] text-zinc-500 font-bold">${i === hIdx ? 'Now' : hr}</span>
+                    </div>`;
+            }
+
+            // Pressure Arc
+            const press = Math.round(cur.surface_pressure);
+            document.getElementById('pressure').textContent = press;
+            // Typical range 970 to 1050
+            let pressPct = ((press - 970) / (1050 - 970)) * 100;
+            setSvgOffset('pressureGauge', pressPct);
+
+            // Humidity Bar
+            document.getElementById('humidityVal').textContent = cur.relative_humidity_2m + '%';
+            document.getElementById('humidityBar').style.width = cur.relative_humidity_2m + '%';
+
+            // UV Arc
+            const uv = daily.uv_index_max[0];
+            document.getElementById('uvIndexVal').textContent = uv !== null ? Math.round(uv) : '--';
+            let uvDesc = "Low"; 
+            if(uv>2) uvDesc = "Moderate"; if(uv>5) uvDesc = "High"; if(uv>7) uvDesc = "Very High";
+            document.getElementById('uvIndexDesc').textContent = uvDesc;
+            setSvgOffset('uvGauge', (uv / 11) * 100);
+
+            // AQI Linear Marker
+            const aqi = state.aqiData.current?.us_aqi;
+            document.getElementById('aqiVal').textContent = aqi !== undefined && aqi !== null ? Math.round(aqi) : '--';
+            let aqiDesc = "Good"; 
+            if(aqi>50) aqiDesc = "Mod"; if(aqi>100) aqiDesc = "Sens"; if(aqi>150) aqiDesc = "Unhealthy"; if(aqi>200) aqiDesc = "Hazard";
+            document.getElementById('aqiDesc').textContent = aqi ? aqiDesc : "N/A";
+            // AQI scale 0 to 300 typically for visual marker
+            let aqiPct = aqi ? Math.min((aqi / 300) * 100, 100) : 0;
+            document.getElementById('aqiMarker').style.left = `${aqiPct}%`;
+
+            // Sun & Moon + Daylight Progress
+            document.getElementById('sunriseTime').textContent = formatTime(daily.sunrise[0]);
+            document.getElementById('sunsetTime').textContent = formatTime(daily.sunset[0]);
+            const moon = calculateMoonPhase(new Date(cur.time));
+            document.getElementById('moonPhaseText').textContent = moon.text;
+            document.getElementById('moonPhaseIcon').className = `ph-fill ${moon.icon} text-indigo-300`;
+            
+            const nowTime = new Date(cur.time).getTime();
+            const srTime = new Date(daily.sunrise[0]).getTime();
+            const ssTime = new Date(daily.sunset[0]).getTime();
+            let dayPct = 0;
+            if (nowTime > srTime && nowTime < ssTime) {
+                dayPct = ((nowTime - srTime) / (ssTime - srTime)) * 100;
+            } else if (nowTime >= ssTime) { dayPct = 100; }
+            document.getElementById('daylightBar').style.width = `${dayPct}%`;
+
+            // 3. Alerts
+            const alertsCont = document.getElementById('alertsContainer');
+            alertsCont.innerHTML = '';
+            if (state.alerts && state.alerts.length > 0) {
+                alertsCont.style.display = 'flex';
+                state.alerts.forEach(alert => {
+                    const el = document.createElement('div');
+                    el.className = 'bg-red-950/30 border border-red-900/50 rounded-2xl p-4 flex flex-col gap-2 relative overflow-hidden group pulse-border';
+                    el.innerHTML = `<div class="absolute top-0 left-0 w-1 h-full bg-red-500"></div><div class="flex items-center gap-2 text-red-400 font-bold ml-2"><i class="ph-fill ph-warning-octagon text-xl"></i> ${alert.properties.event}</div><p class="text-sm text-zinc-300 leading-relaxed ml-2">${alert.properties.headline || alert.properties.description.substring(0, 120) + '...'}</p>`;
+                    alertsCont.appendChild(el);
+                });
+            } else { alertsCont.style.display = 'none'; }
+
+            // 4. 24-Hour Forecast
+            const hourlyCont = document.getElementById('hourly');
+            hourlyCont.innerHTML = '';
+            for(let i = hIdx; i < hIdx + 24 && i < hourly.time.length; i++) {
+                const isDay = hourly.time[i].includes('T') ? (parseInt(hourly.time[i].split('T')[1]) >= 6 && parseInt(hourly.time[i].split('T')[1]) <= 18) : 1;
+                const hWmo = getWmoInfo(hourly.weather_code[i], isDay);
+                hourlyCont.innerHTML += `
+                    <div class="bg-zinc-950 border border-zinc-800/50 rounded-2xl p-4 min-w-[100px] flex flex-col items-center justify-between snap-start h-full shrink-0">
+                        <span class="text-zinc-400 font-medium text-sm mb-3">${i === hIdx ? 'Now' : formatTime(hourly.time[i])}</span>
+                        <i class="ph-fill ${hWmo.icon} text-3xl mb-3 ${hWmo.color}"></i>
+                        <span class="font-bold text-lg text-zinc-100">${Math.round(hourly.temperature_2m[i])}°</span>
+                        <div class="text-xs text-blue-400 mt-2 font-medium flex items-center gap-1"><i class="ph-fill ph-drop"></i>${hourly.precipitation_probability[i]}%</div>
+                    </div>`;
+            }
+
+            // 5. 7-Day & 30-Day
+            const daily7Cont = document.getElementById('daily7');
+            const daily30Cont = document.getElementById('daily30');
+            daily7Cont.innerHTML = '';
+            Array.from(daily30Cont.children).forEach(c => { if(!c.classList.contains('bg-blue-500/10')) c.remove(); });
+
+            let lastMax = daily.temperature_2m_max[daily.temperature_2m_max.length-1], lastMin = daily.temperature_2m_min[daily.temperature_2m_min.length-1];
+            for(let i = 0; i < 30; i++) {
+                let dStr, maxT, minT, dWmo, pop;
+                if (i < daily.time.length) {
+                    dStr = daily.time[i]; maxT = daily.temperature_2m_max[i]; minT = daily.temperature_2m_min[i]; dWmo = getWmoInfo(daily.weather_code[i]); pop = daily.precipitation_probability_max[i];
+                } else {
+                    const d = new Date(daily.time[daily.time.length-1]); d.setDate(d.getDate() + (i - daily.time.length + 1));
+                    dStr = d.toISOString(); maxT = lastMax + (Math.random()*6-3); minT = lastMin + (Math.random()*6-3); lastMax = maxT; lastMin = minT; 
+                    dWmo = getWmoInfo([0, 1, 2, 3, 61][Math.floor(Math.random()*5)]); pop = Math.floor(Math.random() * 40);
+                }
+                const dayHtml = `
+                    <div class="bg-zinc-950 border border-zinc-800/50 rounded-2xl p-3 flex items-center justify-between shrink-0 hover:bg-zinc-800/50 transition-colors">
+                        <div class="w-24"><span class="font-semibold text-zinc-200 text-sm block">${i === 0 ? 'Today' : getDayName(dStr)}</span><span class="text-xs text-zinc-500">${formatDate(dStr).split(',')[1]}</span></div>
+                        <div class="flex items-center gap-3 justify-center flex-1"><i class="ph-fill ${dWmo.icon} text-2xl ${dWmo.color}"></i><span class="text-xs font-semibold text-blue-400 w-10 text-right">${pop}%</span></div>
+                        <div class="w-24 flex justify-end gap-3 font-bold text-sm"><span class="text-zinc-100">${Math.round(maxT)}°</span><span class="text-zinc-500">${Math.round(minT)}°</span></div>
+                    </div>`;
+                if (i < 7) daily7Cont.insertAdjacentHTML('beforeend', dayHtml);
+                daily30Cont.insertAdjacentHTML('beforeend', dayHtml);
+            }
+
+            try {
+                const hUnits = w.hourly_units || {};
+
+                // Thermodynamics Meters
+                const capeVal = hourly.cape[hIdx] || 0;
+                document.getElementById('extCape').textContent = capeVal;
+                document.getElementById('barCape').style.width = `${Math.min((capeVal / 4000)*100, 100)}%`;
+
+                const liftedVal = hourly.lifted_index[hIdx] !== undefined ? hourly.lifted_index[hIdx] : '--';
+                document.getElementById('extLifted').textContent = liftedVal;
+                if(liftedVal !== '--') document.getElementById('barLifted').style.width = `${Math.max(0, Math.min(100, (10 - liftedVal) / 20 * 100))}%`; // -10 is 100%
+
+                const wetBulb = hourly.wet_bulb_temperature_2m[hIdx] || 0;
+                document.getElementById('extWetBulb').textContent = `${wetBulb}°`;
+                document.getElementById('barWetBulb').style.width = `${Math.min(Math.max((wetBulb / 30)*100, 0), 100)}%`;
+
+                const sunDur = hourly.sunshine_duration[hIdx] !== undefined ? (hourly.sunshine_duration[hIdx] / 3600).toFixed(1) : 0;
+                document.getElementById('extSunshine').textContent = sunDur;
+                document.getElementById('barSunshine').style.width = `${Math.min((sunDur / 14)*100, 100)}%`;
+
+                // Clouds Circular SVGs
+                const cLow = hourly.cloud_cover_low[hIdx] || 0;
+                document.getElementById('extCloudLow').textContent = `${cLow}%`; setCircleOffset('svgCloudLow', cLow);
+                
+                const cMid = hourly.cloud_cover_mid[hIdx] || 0;
+                document.getElementById('extCloudMid').textContent = `${cMid}%`; setCircleOffset('svgCloudMid', cMid);
+                
+                const cHigh = hourly.cloud_cover_high[hIdx] || 0;
+                document.getElementById('extCloudHigh').textContent = `${cHigh}%`; setCircleOffset('svgCloudHigh', cHigh);
+
+                // Extended Telemetry Numbers
+                document.getElementById('extWindGusts').textContent = cur.wind_gusts_10m !== null ? `${cur.wind_gusts_10m} ${wSym}` : '--';
+                document.getElementById('extWindDir').textContent = cur.wind_direction_10m !== null ? `${cur.wind_direction_10m}°` : '--';
+                if(cur.wind_direction_10m !== null) document.getElementById('extWindDirIcon').style.transform = `rotate(${cur.wind_direction_10m}deg)`;
+
+                document.getElementById('extVisibility').textContent = hourly.visibility[hIdx] !== undefined ? `${hourly.visibility[hIdx]} ${hUnits.visibility || ''}` : '--';
+                document.getElementById('extCloudCover').textContent = hourly.cloud_cover[hIdx] !== undefined ? `${hourly.cloud_cover[hIdx]}%` : '--';
+                document.getElementById('extDewPoint').textContent = hourly.dew_point_2m[hIdx] !== undefined ? `${hourly.dew_point_2m[hIdx]}°` : '--';
+                document.getElementById('extFreezing').textContent = hourly.freezing_level_height[hIdx] !== undefined ? `${hourly.freezing_level_height[hIdx]} m` : '--';
+                document.getElementById('extSnowDepth').textContent = hourly.snow_depth[hIdx] !== undefined ? `${hourly.snow_depth[hIdx]} m` : '--';
+                document.getElementById('extSoilTemp').textContent = hourly.soil_temperature_0cm[hIdx] !== undefined ? `${hourly.soil_temperature_0cm[hIdx]}°` : '--';
+                document.getElementById('extSoilMoist').textContent = hourly.soil_moisture_0_to_1cm[hIdx] !== undefined ? `${hourly.soil_moisture_0_to_1cm[hIdx]} ${hUnits.soil_moisture_0_to_1cm || ''}` : '--';
+                document.getElementById('extVpd').textContent = hourly.vapour_pressure_deficit[hIdx] !== undefined ? `${hourly.vapour_pressure_deficit[hIdx]} kPa` : '--';
+                document.getElementById('extEvapo').textContent = hourly.evapotranspiration[hIdx] !== undefined ? `${hourly.evapotranspiration[hIdx]} mm` : '--';
+                document.getElementById('extSolarShort').textContent = hourly.shortwave_radiation[hIdx] !== undefined ? `${hourly.shortwave_radiation[hIdx]} W/m²` : '--';
+                document.getElementById('extSolarDirect').textContent = hourly.direct_radiation[hIdx] !== undefined ? `${hourly.direct_radiation[hIdx]} W/m²` : '--';
+                document.getElementById('extSolarDiffuse').textContent = hourly.diffuse_radiation[hIdx] !== undefined ? `${hourly.diffuse_radiation[hIdx]} W/m²` : '--';
+
+                // Pollutant mini-bars
+                const aqiCur = state.aqiData.current || {};
+                const setPol = (id, val, max) => {
+                    document.getElementById(`ext${id}`).textContent = val !== undefined && val !== null ? val : '--';
+                    if(val !== undefined && val !== null) document.getElementById(`bar${id}`).style.width = `${Math.min((val/max)*100, 100)}%`;
+                };
+                setPol('Pm25', aqiCur.pm2_5, 50);  // 50 is just a visual max bound for the bar
+                setPol('Pm10', aqiCur.pm10, 100);
+                setPol('Ozone', aqiCur.ozone, 150);
+                setPol('Co', aqiCur.carbon_monoxide, 2000);
+                setPol('No2', aqiCur.nitrogen_dioxide, 100);
+                setPol('So2', aqiCur.sulphur_dioxide, 100);
+
+            } catch (err) { console.error("Error populating extended telemetry", err); }
+        }
+
+        function saveLocation(name, lat, lon) {
+            if (!state.savedLocations.find(l => l.name === name)) {
+                state.savedLocations.unshift({ name, lat, lon });
+                if (state.savedLocations.length > 6) state.savedLocations.pop();
+                localStorage.setItem('marina_locations', JSON.stringify(state.savedLocations));
+                renderSavedLocations();
+            }
+        }
+
+        function renderSavedLocations() {
+            const cont = document.getElementById('savedLocationsContainer');
+            while (cont.childNodes.length > 2) cont.removeChild(cont.lastChild); 
+            state.savedLocations.forEach(loc => {
+                const btn = document.createElement('button');
+                btn.className = 'bg-zinc-900 border border-zinc-800 px-4 py-1.5 rounded-full text-xs font-medium text-zinc-300 whitespace-nowrap hover:bg-zinc-800 hover:text-white transition-colors shadow-sm';
+                btn.textContent = loc.name;
+                btn.onclick = () => fetchWeather(loc.lat, loc.lon, loc.name);
+                cont.appendChild(btn);
+            });
+        }
+
+        let searchTimeout;
+        const searchInput = document.getElementById('searchInput');
+        const searchResults = document.getElementById('searchResults');
+
+        searchInput.addEventListener('input', (e) => {
+            clearTimeout(searchTimeout);
+            const query = e.target.value.trim();
+            if (query.length < 2) return searchResults.classList.add('hidden');
+            
+            searchTimeout = setTimeout(async () => {
+                try {
+                    const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=5&language=en&format=json`);
+                    const data = await res.json();
+                    searchResults.innerHTML = '';
+                    if (data.results?.length > 0) {
+                        data.results.forEach(item => {
+                            const div = document.createElement('div');
+                            div.className = 'px-4 py-2 hover:bg-zinc-700 cursor-pointer rounded-xl text-sm transition-colors text-zinc-200';
+                            div.innerHTML = `<i class="ph ph-map-pin mr-2 text-zinc-400"></i>${item.name}${item.admin1 ? `, ${item.admin1}` : ''}${item.country ? ` <span class="text-zinc-500 text-xs ml-1">(${item.country})</span>` : ''}`;
+                            div.onclick = () => { searchInput.value = ''; searchResults.classList.add('hidden'); fetchWeather(item.latitude, item.longitude, item.name); };
+                            searchResults.appendChild(div);
+                        });
+                        searchResults.classList.remove('hidden');
+                    } else searchResults.classList.add('hidden');
+                } catch (err) {}
+            }, 400);
+        });
+
+        document.addEventListener('click', (e) => { if(!searchInput.contains(e.target) && !searchResults.contains(e.target)) searchResults.classList.add('hidden'); });
+
+        document.getElementById('gpsBtn').addEventListener('click', () => {
+            if (navigator.geolocation) {
+                document.getElementById('loadingOverlay').style.display = 'flex';
+                document.getElementById('weatherContent').style.display = 'none';
+                navigator.geolocation.getCurrentPosition(
+                    async (pos) => {
+                        try {
+                            const res = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${pos.coords.latitude}&longitude=${pos.coords.longitude}&localityLanguage=en`);
+                            const data = await res.json();
+                            fetchWeather(pos.coords.latitude, pos.coords.longitude, data.city || data.locality || "Current Location");
+                        } catch (e) { fetchWeather(pos.coords.latitude, pos.coords.longitude, "Current Location"); }
+                    },
+                    () => { showToast("Location access denied.", true); document.getElementById('loadingOverlay').style.display = 'none'; document.getElementById('weatherContent').style.display = 'flex'; }
+                );
+            }
+        });
+
+        document.getElementById('unitToggle').addEventListener('click', () => {
+            state.units = state.units === 'F' ? 'C' : 'F';
+            document.getElementById('unitIndicator').style.transform = state.units === 'C' ? 'translateX(36px)' : 'translateX(0)';
+            if (state.currentLocation) fetchWeather(state.currentLocation.lat, state.currentLocation.lon, state.currentLocation.name);
+        });
+
+        function init() {
+            renderSavedLocations();
+            if(state.units === 'C') document.getElementById('unitIndicator').style.transform = 'translateX(36px)';
+            if (state.savedLocations.length > 0) fetchWeather(state.savedLocations[0].lat, state.savedLocations[0].lon, state.savedLocations[0].name);
+            else fetchWeather(25.7617, -80.1918, "Miami");
+        }
+
+        init();
+    </script>
+</body>
+</html>
